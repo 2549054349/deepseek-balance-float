@@ -79,6 +79,10 @@ public class FloatService extends Service {
     private SharedPreferences sp;
     private boolean busy;
     private int touchSlop;
+    /** 本次 onCreate 是否真的起来了（夜间静默、启动失败都为 false） */
+    private boolean startOk;
+    /** onTimeout 已经排过重启，onDestroy 不要再用 90 秒覆盖它 */
+    private boolean restartPending;
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -98,11 +102,25 @@ public class FloatService extends Service {
             return;
         }
         if (!startAsForeground()) {
-            stopSelf();
+            failAndStop();
             return;
         }
-        buildOverlay();
+        if (!buildOverlay()) {
+            failAndStop();
+            return;
+        }
+        startOk = true;
         startTicker();
+    }
+
+    /**
+     * 起不来就把「运行中」标记撤回再退出：否则 onDestroy 会看到 running 仍是 true，
+     * 再排一次 90 秒重启，失败又重启，永远循环（权限被撤、通知被禁时最典型）。
+     */
+    private void failAndStop() {
+        startOk = false;
+        if (sp != null) sp.edit().putBoolean("running", false).apply();
+        stopSelf();
     }
 
     private boolean startAsForeground() {
@@ -132,9 +150,9 @@ public class FloatService extends Service {
         }
     }
 
-    private void buildOverlay() {
+    private boolean buildOverlay() {
         wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
-        if (wm == null) return;
+        if (wm == null) return false;
 
         view = LayoutInflater.from(this).inflate(R.layout.float_view, null);
         text = view.findViewById(R.id.ftext);
@@ -193,8 +211,10 @@ public class FloatService extends Service {
         try {
             wm.addView(view, lp);
         } catch (Throwable t) {
-            stopSelf();
+            // 多半是没有「显示在其他应用上层」权限，返回 false 交给 onCreate 收尾
+            return false;
         }
+        return true;
     }
 
     /** 拖动时顺便挡住越界，别拖出屏幕找不回来 */
@@ -282,6 +302,9 @@ public class FloatService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        // 夜间静默或启动失败时 onCreate 已经 stopSelf，这里不能再去抢前台，
+        // 否则会白闪一条通知、还会把 running 又写回 true 造成反复重启
+        if (!startOk) return START_NOT_STICKY;
         // 被兜底闹钟再次拉起时，保证仍处于前台状态
         startAsForeground();
         sp.edit().putBoolean("running", true).apply();
@@ -294,6 +317,7 @@ public class FloatService extends Service {
     /** Android 15 起前台服务有最长运行时间，超时前主动结束，交给兜底闹钟重新拉起 */
     @Override
     public void onTimeout(int startId) {
+        restartPending = true;
         scheduleRestart(20 * 1000L);
         stopSelf();
     }
@@ -333,7 +357,7 @@ public class FloatService extends Service {
         if (sp.getBoolean("running", false)) {
             if (quietOn() && inQuietHours()) {
                 wakeAtSix();
-            } else {
+            } else if (!restartPending) {
                 scheduleRestart(90 * 1000L);
             }
         }

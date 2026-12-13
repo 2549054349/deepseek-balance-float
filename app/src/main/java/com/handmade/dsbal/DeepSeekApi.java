@@ -70,7 +70,16 @@ public class DeepSeekApi {
             b.available = o.optBoolean("is_available", false);
             JSONArray arr = o.optJSONArray("balance_infos");
             if (arr != null && arr.length() > 0) {
+                // 接口按币种给多条（人民币账户一般只有 CNY，但海外账户会带 USD）。
+                // 固定取第 0 条会显示成 $0.00，这里优先取 CNY
                 JSONObject info = arr.getJSONObject(0);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject cand = arr.optJSONObject(i);
+                    if (cand != null && "CNY".equalsIgnoreCase(cand.optString("currency", ""))) {
+                        info = cand;
+                        break;
+                    }
+                }
                 b.currency = info.optString("currency", "CNY");
                 b.total = info.optString("total_balance", "0");
                 b.granted = info.optString("granted_balance", "0");

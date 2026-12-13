@@ -289,8 +289,8 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refreshFloatButton();
-        // 白天打开 App 时兜底一次（夜里静默期不拉）
-        if (prefs().getBoolean("running", false) && !FloatService.inQuietHours()) {
+        // 白天打开 App 时兜底一次（夜里静默期不拉；没悬浮窗权限也别拉，拉了只会失败反复重启）
+        if (prefs().getBoolean("running", false) && !FloatService.inQuietHours() && canOverlay()) {
             try {
                 Intent i = new Intent(this, FloatService.class);
                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
